@@ -275,13 +275,6 @@ For every managed leaderboard sync, fetch the current upstream source read-only 
 - **Independent proof:** Compare a bounded current Hub trending cohort with candidate identities and `last_seen_at`; inspect missing/duplicate candidates, active/resolved/failed states, oldest wait, attempts, and downstream workflow linkage.
 - **Correctness:** Sample resolved candidates and verify canonical paper identity plus resulting enrichment. Fresh candidate timestamps alone do not prove resolution or application. The dashboard counts failed candidates seen in the last seven days and failed/partial workflows from the last seven cohort days.
 
-## `discover_x_threads`
-
-- **Effect:** Prints a JSON summary (`papers_scanned`, `papers_matched`, `threads_linked`, `errors`, `matches`) and upserts `paper_x_thread_scans`. Links `paper_x_threads` only when `PWC_X_THREAD_DISCOVERY_APPLY=true`; every link is a `paper_x_threads` catalog mutation event by `x-thread-discovery`. Exits 0 with an `x_thread_discovery_skipped` warning when `X_API_BEARER_TOKEN` is unset, and 1 only when every search failed.
-- **Freshness metrics** (dashboard Database Metrics): `last_write` = latest `paper_x_thread_scans.last_scanned_at` (degraded after 25 h without a scan), `linked_papers` = scanned papers with a linked thread. The job prints its JSON summary to stdout only, so the journal shows just start/finish lines; use `--show-candidates` or the scan table for run results.
-- **Independent proof:** Open one matched post from the JSON and confirm it is a paper author or the paper's own organization (business-verified account) introducing that paper, never an outside account; with apply on, confirm the paper page's X threads card shows it.
-- **Correctness:** `X search HTTP 401/403` means a bad or unentitled token and `429` an exhausted quota (the run stops at the first one). A zero `papers_scanned` means every recent candidate already has threads or used its three scans.
-
 ## `refresh_x_post_likes`
 
 - **Effect:** Hourly at :35, adds an `x_post_metrics` row for every `paper_x_threads` post from the last 7 days, then reads each due post (about 1, 2, 4, 8, 12, 24, 48, 72, 120 and 144 h after posting) and updates its likes-per-hour EMA (`like_velocity`). Syndication is tried first; posts it cannot serve use the paid X API (`X_API_BEARER_TOKEN`), capped at `PWC_X_LIKES_API_DAILY_CAP` (default 300) posts per UTC day, tracked in `x_post_likes_api_usage.json` under `PWC_CRON_LOCK_DIR`. Posts the API reports unavailable get `gone_at`. Report-only (reads through syndication and rolls back) unless `PWC_X_LIKES_APPLY=true`.
@@ -382,9 +375,9 @@ For every managed leaderboard sync, fetch the current upstream source read-only 
 ## `preload_thumbnails`
 
 - **Effect:** Generates/caches valid paper images and uploads thumbnail objects for several candidate lanes.
-- **Independent proof:** Reconstruct each deployed candidate lane separately (visible, task/method, recent, external), derive expected filenames, and measure object coverage. Decode sampled images; verify dimensions/aspect, nonblank content, and current cohort identity.
+- **Independent proof:** Reconstruct each deployed candidate lane separately (visible, hourly trending top 50, task/method, recent, external), derive expected filenames, and measure object coverage. Decode sampled images; verify dimensions/aspect, nonblank content, and current cohort identity.
 - **Functional proof:** Sample `/api/thumbnails/{filename}` for status, MIME, decodability, and content. A global newest mtime does not prove lane coverage.
-- **Trap:** All five lanes share the launcher's `preload_thumbnails` lock, so a lane whose slot arrives while another lane runs exits 0 with "preload_thumbnails is already running" and does no work. The launcher records each as a `lock_skipped` event, and the dashboard degrades the job for any skip in 24 h; name the skipped lane from `journalctl -u 'pwc-cron-preload-thumbnails-*' --since '24 hours ago' | grep 'already running'`.
+- **Trap:** All six lanes share the launcher's `preload_thumbnails` lock, so a lane whose slot arrives while another lane runs exits 0 with "preload_thumbnails is already running" and does no work. The launcher records each as a `lock_skipped` event, and the dashboard degrades the job for any skip in 24 h; name the skipped lane from `journalctl -u 'pwc-cron-preload-thumbnails-*' --since '24 hours ago' | grep 'already running'`.
 
 ## `mirror_thumbnails_to_disk`
 

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import Settings, get_settings
 from backend.models.curation import ApplyMutationRequest, CurationLink
+from backend.models.evaluations import EvaluationUpdateRequest
 from backend.models.database import (
     BenchmarkCurationCandidate,
     Dataset,
@@ -80,7 +81,7 @@ from backend.services.curation_thumbnail_queue_service import (
     serialize_thumbnail,
 )
 from backend.services.curation_autonomy import curation_primary_authorization
-from backend.services.evaluation_service import EvaluationService
+from backend.services.evaluation_service import EvaluationService, RankScopes
 from backend.services.external_page_markdown_service import web_markdown_pending
 from backend.services.leaderboard_ranking_service import parse_metric_value
 from backend.services.leaderboard_sync_ownership import is_sync_managed
@@ -536,6 +537,7 @@ class CodexCurationCallbackService:
                 "arxiv_id": paper.arxiv_id,
                 "source": paper.source,
                 "source_url": paper.source_url,
+                "conference_url_pdf": paper.conference_url_pdf,
                 "markdown_expected": markdown_expected,
                 "date_published": paper.date_published,
                 "urls_extracted": paper.urls_extracted,
@@ -879,14 +881,21 @@ class CodexCurationCallbackService:
             skipped_removed: list[dict[str, Any]] = []
             if row.kind == "add-evals":
                 removed_leaderboards = self._removed_leaderboards(row.paper_id)
+                rank_scopes: RankScopes = set()
                 created, updated, skipped_duplicates, skipped_removed = (
                     self._apply_evaluations(
-                        body, removed_leaderboards=removed_leaderboards
+                        body,
+                        removed_leaderboards=removed_leaderboards,
+                        rank_scopes=rank_scopes,
                     )
                 )
                 removed = self._apply_evaluation_removals(
-                    row, body, removed_leaderboards=removed_leaderboards
+                    row,
+                    body,
+                    removed_leaderboards=removed_leaderboards,
+                    rank_scopes=rank_scopes,
                 )
+                self.evaluation_service.refresh_rank_scopes(rank_scopes)
             else:
                 organization_links = self._apply_enrichment(row, body)
 
@@ -922,7 +931,10 @@ class CodexCurationCallbackService:
                 else []
             )
 
-            thumbnail_queued = bool(body.enrich and body.enrich.regenerate_thumbnail)
+            thumbnail_queued = bool(
+                body.enrich
+                and (body.enrich.regenerate_thumbnail or body.enrich.thumbnail_source)
+            )
             changed = (
                 before_state != after_state
                 or created + updated + removed > 0
@@ -1787,7 +1799,7 @@ class CodexCurationCallbackService:
                 raise CodexCurationEnrichmentRequiredError(
                     "Enrichment payload is required"
                 )
-            if mutation.regenerate_thumbnail:
+            if mutation.regenerate_thumbnail or mutation.thumbnail_source:
                 raise ValueError("Scheduled enrichment must not request thumbnail work")
             if (
                 mutation.urls_extracted is True
@@ -2275,6 +2287,7 @@ class CodexCurationCallbackService:
         body: ApplyMutationRequest,
         *,
         removed_leaderboards: dict[tuple[int, int], int] | None = None,
+        rank_scopes: RankScopes,
     ) -> tuple[int, int, list[dict[str, Any]], list[dict[str, Any]]]:
         created = 0
         updated = 0
@@ -2325,7 +2338,9 @@ class CodexCurationCallbackService:
                         }
                     )
                     continue
-                self.evaluation_service.create_evaluation(**values, commit=False)
+                self.evaluation_service.create_evaluation(
+                    **values, commit=False, rank_scopes=rank_scopes
+                )
                 created += 1
             else:
                 changes = self._evaluation_changes(existing, item)
@@ -2336,17 +2351,16 @@ class CodexCurationCallbackService:
                 values.pop("paper_id")
                 self.evaluation_service.update_evaluation(
                     existing.id,
-                    **values,
-                    harness_set=True,
-                    source_url_set=True,
-                    num_parameters_set=True,
-                    hf_model_url_set=True,
+                    EvaluationUpdateRequest.model_validate(values),
                     commit=False,
+                    rank_scopes=rank_scopes,
                 )
                 updated += 1
                 for duplicate in matches:
                     if duplicate.id != existing.id:
-                        self.db.delete(duplicate)
+                        self.evaluation_service.delete_evaluation(
+                            duplicate.id, commit=False, rank_scopes=rank_scopes
+                        )
         return created, updated, skipped_duplicates, skipped_removed
 
     def _apply_evaluation_removals(
@@ -2355,6 +2369,7 @@ class CodexCurationCallbackService:
         body: ApplyMutationRequest,
         *,
         removed_leaderboards: dict[tuple[int, int], int] | None = None,
+        rank_scopes: RankScopes,
     ) -> int:
         removed = 0
         removed_leaderboards = removed_leaderboards or {}
@@ -2379,7 +2394,9 @@ class CodexCurationCallbackService:
                     "report it as not_applicable with detail 'removed by a "
                     "curator'."
                 )
-            self.db.delete(existing)
+            self.evaluation_service.delete_evaluation(
+                existing.id, commit=False, rank_scopes=rank_scopes
+            )
             removed += 1
         return removed
 
@@ -2490,7 +2507,9 @@ class CodexCurationCallbackService:
                 else (paper.hf_spaces or []),
                 commit=False,
             )
-        if mutation.regenerate_thumbnail:
+        if mutation.thumbnail_source is not None and paper.source != "external":
+            raise ValueError("thumbnail_source is only accepted for external papers")
+        if mutation.regenerate_thumbnail or mutation.thumbnail_source is not None:
             queue_thumbnail(row)
         if not mutation.organizations:
             return None

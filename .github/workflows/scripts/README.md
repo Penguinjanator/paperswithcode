@@ -29,6 +29,7 @@ Generated from `deploy/cron_schedules.py`; update this table when you change it.
 | `pwc-cron-paper-markdown-backfill.timer` | `*-*-* *:17:00` | `paper_markdown_backfill --execute --confirm`<br>`paper_markdown_backfill --full --execute --confirm` | `.github/workflows/scripts/hourly/backfill_paper_markdown.py` |
 | `pwc-cron-paper-markdown-fresh.timer` | `*-*-* *:00/5:00` | `paper_markdown_backfill --lane fresh --execute --confirm` | `.github/workflows/scripts/hourly/backfill_paper_markdown.py` (papers indexed in the last 24 h; two 10-paper slots and its own lock; the hourly live lane skips that window) |
 | `pwc-cron-enqueue-hf-daily-paper-curation.timer` | `*-*-* *:27:00` | `enqueue_hf_daily_paper_curation` | `backend/scripts/enqueue_hf_daily_paper_curation.py` |
+| `pwc-cron-queue-thumbnail-artwork.timer` | `*-*-* 07:05:00` | `enqueue_hf_daily_paper_curation --queue-thumbnail-artwork` | `backend/scripts/enqueue_hf_daily_paper_curation.py` |
 | `pwc-cron-enqueue-hf-trending-model-curation.timer` | `*-*-* *:42:00` | `enqueue_hf_trending_model_curation` | `backend/scripts/enqueue_hf_trending_model_curation.py` |
 | `pwc-cron-enqueue-benchmark-gap-review.timer` | `*-*-* 06:35:00` | `enqueue_benchmark_gap_review` | `backend/scripts/enqueue_benchmark_gap_review.py` |
 | `pwc-cron-scan-model-releases.timer` | `*-*-* 01/3:48:00` | `scan_model_releases` | `backend/scripts/scan_model_releases.py` |
@@ -36,7 +37,6 @@ Generated from `deploy/cron_schedules.py`; update this table when you change it.
 | `pwc-cron-merge-duplicate-authors.timer` | `*-*-* 06:05:00` | `merge_duplicate_authors` | `backend/scripts/merge_duplicate_authors.py` |
 | `pwc-cron-link-google-scholar-profiles.timer` | `Wed *-*-* 05:20:00` | `link_google_scholar_profiles` | `backend/scripts/link_google_scholar_profiles.py` |
 | `pwc-cron-refresh-conference-deadlines.timer` | `*-*-* 07:40:00`<br>`*-*-* 19:40:00` | `refresh_conference_deadlines` | `backend/scripts/refresh_conference_deadlines.py` |
-| `pwc-cron-discover-x-threads.timer` | `*-*-* 08,20:22:00` | `discover_x_threads` | `backend/scripts/discover_x_threads.py` |
 | `pwc-cron-refresh-x-post-likes.timer` | `*-*-* *:35:00` | `refresh_x_post_likes` | `backend/scripts/refresh_x_post_likes.py` |
 | `pwc-cron-warm-paper-suggested-questions.timer` | `*-*-* *:33:00` | `warm_paper_suggested_questions` | `backend/scripts/warm_paper_suggested_questions.py` |
 | `pwc-cron-sync-3d-arena.timer` | `*-*-* *:05:00` | `sync_3d_arena` | `.github/workflows/scripts/hourly/sync_3d_arena.py` |
@@ -90,6 +90,7 @@ Generated from `deploy/cron_schedules.py`; update this table when you change it.
 | `pwc-cron-link-methods-by-references.timer` | `Sun *-*-* 04:00:00` | `link_methods_by_references` | `.github/workflows/scripts/weekly/link_methods_by_references.py` |
 | `pwc-cron-link-papers-by-task-keywords.timer` | `Sun *-*-* 05:00:00` | `link_papers_by_task_keywords` | `.github/workflows/scripts/weekly/link_papers_by_task_keywords.py` |
 | `pwc-cron-preload-thumbnails-visible.timer` | `*-*-* 00/3:00:00` | `preload_thumbnails --priority visible --citation-top 1000 --trending-top 500 --newest-top 300 --per-task 20 --per-method 20 --limit 10000 --missing-only --trust-local-cache --max-runtime-seconds 6000` | `.github/workflows/scripts/daily/preload_thumbnails.py` |
+| `pwc-cron-preload-thumbnails-trending.timer` | `*-*-* *:50:00` | `preload_thumbnails --priority trending --limit 50 --missing-only --trust-local-cache --max-runtime-seconds 1800` | `.github/workflows/scripts/daily/preload_thumbnails.py` |
 | `pwc-cron-preload-thumbnails-task-top.timer` | `*-*-* 04:00:00` | `preload_thumbnails --priority task-top --per-task 50 --missing-only --trust-local-cache --max-runtime-seconds 6000` | `.github/workflows/scripts/daily/preload_thumbnails.py` |
 | `pwc-cron-preload-thumbnails-method-top.timer` | `*-*-* 04:15:00` | `preload_thumbnails --priority method-top --per-method 50 --missing-only --trust-local-cache --max-runtime-seconds 6000` | `.github/workflows/scripts/daily/preload_thumbnails.py` |
 | `pwc-cron-preload-thumbnails-recent.timer` | `*-*-* 04:30:00` | `preload_thumbnails --priority recent --recent-days 30 --limit 500 --max-runtime-seconds 6000` | `.github/workflows/scripts/daily/preload_thumbnails.py` |
@@ -214,8 +215,10 @@ uv run --env-file backend/keys.env python -m backend.scripts.refresh_x_post_like
 ```
 
 `discover_x_threads.py` finds X posts in which authors introduce recent
-papers and links them to the paper page's "X threads" card. Twice a day it
-takes up to 40 arXiv papers from the last 10 days that are trending or featured
+papers and links them to the paper page's "X threads" card. It is no longer
+scheduled (retired 2026-11-30 because its searches used up the prepaid X API
+credits; see ADR 0013), so it runs only by hand, and every search is billed.
+Each run takes up to 40 arXiv papers from the last 10 days that are trending or featured
 on Hugging Face daily papers and have no X threads, and runs one X API v2
 recent search per paper over links to the paper (the arXiv ID in any URL,
 project page, official repositories), its short method name, and its title.
@@ -224,8 +227,7 @@ last name in the handle) or from a business-verified account of one of the
 paper's linked organizations are kept; outside accounts never are (at most two
 per paper, most liked first). Each paper is searched at most
 three times, at least 20 hours apart, tracked in `paper_x_thread_scans`. The
-job needs `X_API_BEARER_TOKEN` in `production-cron.env` and exits 0 without
-it. It is report-only, storing matches on the scan row, unless
+job needs `X_API_BEARER_TOKEN` and exits 0 without it. It is report-only, storing matches on the scan row, unless
 `PWC_X_THREAD_DISCOVERY_APPLY=true`, which links matches through the audited
 `x_threads` curation section as actor `x-thread-discovery`. Before linking,
 each match is reviewed by gpt-5.6-sol (`PWC_OPENAI_API_KEY`, from
@@ -247,7 +249,7 @@ publication. X allows 300 archive searches per 15 minutes, so run batches of
 at most 200 papers at least 15 minutes apart:
 
 ```bash
-sudo pwc-cron discover_x_threads --backfill-days 180 --max-papers 200
+uv run --env-file backend/keys.env python -m backend.scripts.discover_x_threads --backfill-days 180 --max-papers 200
 ```
 
 `--review-linked-since YYYY-MM-DD` re-reviews threads the job linked since that
@@ -255,7 +257,7 @@ date (hand-curated threads are never touched) and, in apply mode, unlinks the
 ones the reviewer rejects:
 
 ```bash
-sudo pwc-cron discover_x_threads --review-linked-since 2026-10-12
+uv run --env-file backend/keys.env python -m backend.scripts.discover_x_threads --review-linked-since 2026-10-12
 ```
 
 `enqueue_benchmark_gap_review.py` turns benchmark gaps that scheduled add-evals
@@ -775,9 +777,16 @@ Python jobs. It does not schedule jobs itself.
 4. Add a `TimerSpec` to `deploy/cron_schedules.py`, run
    `python deploy/generate_cron_units.py`, and commit the generated units.
    Add a row to the timer table above.
-5. Optionally add a `workflow_dispatch` `.github/workflows/cron-*.yml` recovery
+5. Register it for the admin dashboard in `backend/services/cron/jobs.py`, or
+   with `_sync(...)` in `backend/services/cron/leaderboard_jobs.py` for a
+   leaderboard sync. Unset fields follow the id: log `<id>`, lock
+   `cron-locks/<id>.lock`. Schedule policies and timer/service pairs come
+   from the job's `TimerSpec` entries; do not declare them again. Put
+   its durable-data SQL in `backend/services/cron/freshness_queries.py` (or
+   `leaderboard_freshness_queries.py`) under the job id.
+6. Optionally add a `workflow_dispatch` `.github/workflows/cron-*.yml` recovery
    workflow.
-6. After the merged commit is deployed, install the deploy tooling from that
+7. After the merged commit is deployed, install the deploy tooling from that
    commit and run `sudo systemctl enable --now pwc-cron-<job>.timer` once;
    installing units does not enable a new timer
    ([host timer scheduling](../../../docs/operations.md#host-timer-scheduling)).

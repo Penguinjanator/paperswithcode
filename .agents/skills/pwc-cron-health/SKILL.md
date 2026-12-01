@@ -54,7 +54,7 @@ readlink -f /srv/paperswithcode/environments/production/current
 
 Record the production release ID and exact 40-character SHA. Confirm launcher provenance points to the same release. If source and live release differ, inspect files under the resolved production release rather than assuming the checkout reflects production.
 
-Build the inventory dynamically from the deployed `backend/services/cron_registry.py`; do not trust a remembered list or README. Record the discovered count; no fixed job count is a permanent contract.
+Build the inventory dynamically from the deployed registry (`backend/services/cron_registry.py`, which assembles the job rows in `backend/services/cron/jobs.py` and `leaderboard_jobs.py`); do not trust a remembered list or README. Record the discovered count; no fixed job count is a permanent contract.
 
 Capture a fresh, uncached baseline from the repository backend CLI. Start in
 the developer checkout with its existing environment. Do not run `uv` from an
@@ -219,7 +219,7 @@ Propose the smallest corrective or diagnostic action, ordered by impact. Do not 
 
 ## Known blind spots and gotchas
 
-- `scan_model_releases` and `discover_x_threads` show `unknown`: their output goes to a different journal unit than the dashboard reads. Check their own units with `journalctl -u` before calling them broken or healthy.
+- `scan_model_releases` shows `unknown`: its output goes to a different journal unit than the dashboard reads. Check its own unit with `journalctl -u` before calling them broken or healthy.
 - A red job whose only evidence is an old systemd failure with fresh data (for example `link_papers_by_task_keywords` after one failed weekly run) needs `reset-failed`, not a code fix. Propose it; do not run it.
 - `sync_artificial_analysis` and the model-release radar share one Artificial Analysis key limited to 100 requests/day (resets about 04:48 UTC). Nightly 429s mean the budget is exhausted, not that the sync is broken.
 - Timer changes ship via `sudo python3 deploy/install_deploy_tools.py <sha>` run from the git checkout, not the release directory (`python` is not on root's PATH).

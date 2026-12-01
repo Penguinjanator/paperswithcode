@@ -40,6 +40,7 @@ from backend.services.autonomous_source_repair import (
     ReviewDecision,
 )
 from backend.services.cron_registry import CronJobDefinition, list_cron_jobs
+from deploy.autonomous_cron_retry_bridge import SAFE_JOBS
 from deploy.cron_launcher import (
     COMMANDS,
     CRON_REPAIR_JOBS,
@@ -47,33 +48,6 @@ from deploy.cron_launcher import (
     Job,
 )
 
-
-_SAFE_RETRIES = frozenset(
-    {
-        "paper_markdown_backfill",
-        "update_hot_github_trending",
-        "update_github_stars",
-        "update_citations",
-        "calculate_trending_scores",
-        "calculate_paper_trending_scores",
-        "update_hf_artifacts",
-        "import_hf_daily_papers",
-        "enqueue_hf_daily_paper_curation",
-        "enqueue_hf_trending_model_curation",
-        "enqueue_benchmark_gap_review",
-        "export_enrichment_dashboard",
-        "sync_hf_organizations",
-        "link_openalex_organizations",
-        "calculate_organization_trending_scores",
-        "refresh_paper_embeddings",
-        "preload_thumbnails",
-        "mirror_thumbnails_to_disk",
-        "backfill_method_keywords",
-        "backfill_method_references",
-        "review_submissions",
-        "process_curation_thumbnails",
-    }
-)
 
 _SAFE_SOURCE_REPAIRS = RESTRICTED_TRENDING_JOBS | CRON_REPAIR_JOBS
 
@@ -85,18 +59,34 @@ _OWNED_SERVICE_PATHS: Mapping[str, tuple[str, ...]] = {
     "update_github_stars": ("backend/services/repository_service.py",),
     "update_citations": ("backend/services/paper_service.py",),
     "update_hf_artifacts": ("backend/services/hf_artifact_service.py",),
-    "sync_3d_arena": ("backend/services/three_d_arena_sync_service.py",),
-    "sync_tabarena": ("backend/services/tabarena_sync_service.py",),
+    "sync_3d_arena": (
+        "backend/services/three_d_arena_sync_service.py",
+        "backend/services/carbon_board_syncs.py",
+        "backend/services/live_leaderboard_sync.py",
+    ),
+    "sync_tabarena": (
+        "backend/services/tabarena_sync_service.py",
+        "backend/services/carbon_board_syncs.py",
+        "backend/services/live_leaderboard_sync.py",
+    ),
     "sync_open_asr": ("backend/services/open_asr_sync_service.py",),
     "sync_mmteb_overall": ("backend/services/mmteb_sync_service.py",),
     "sync_mmeb_v2": ("backend/services/mmeb_sync_service.py",),
     "sync_mmeb_v3": ("backend/services/mmeb_sync_service.py",),
-    "sync_deepswe": ("backend/services/deepswe_sync_service.py",),
+    "sync_deepswe": (
+        "backend/services/deepswe_sync_service.py",
+        "backend/services/carbon_board_syncs.py",
+        "backend/services/live_leaderboard_sync.py",
+    ),
     "sync_artificial_analysis": (
         "backend/services/artificial_analysis_sync_service.py",
         "backend/services/artificial_analysis_tts_sync_service.py",
     ),
-    "sync_programbench": ("backend/services/programbench_sync_service.py",),
+    "sync_programbench": (
+        "backend/services/programbench_sync_service.py",
+        "backend/services/carbon_board_syncs.py",
+        "backend/services/live_leaderboard_sync.py",
+    ),
     "sync_parsebench": ("backend/services/parsebench_sync_service.py",),
     "sync_parsebench_2": ("backend/services/parsebench_sync_service.py",),
     "sync_extractbench": ("backend/services/extractbench_sync_service.py",),
@@ -105,7 +95,11 @@ _OWNED_SERVICE_PATHS: Mapping[str, tuple[str, ...]] = {
     ),
     "sync_vals_finance_agent": ("backend/services/vals_finance_agent_sync_service.py",),
     "sync_surge_chartography": ("backend/services/surge_chartography_sync_service.py",),
-    "sync_frontiercs_2": ("backend/services/frontiercs_2_sync_service.py",),
+    "sync_frontiercs_2": (
+        "backend/services/frontiercs_2_sync_service.py",
+        "backend/services/carbon_board_syncs.py",
+        "backend/services/live_leaderboard_sync.py",
+    ),
     "sync_swe_marathon": (
         "backend/services/swe_marathon_sync_service.py",
         "backend/services/carbon_board_syncs.py",
@@ -193,7 +187,11 @@ _OWNED_SERVICE_PATHS: Mapping[str, tuple[str, ...]] = {
         "backend/services/live_leaderboard_sync.py",
     ),
     "sync_frontiercode": ("backend/services/frontiercode_sync_service.py",),
-    "sync_coarena": ("backend/services/coarena_sync_service.py",),
+    "sync_coarena": (
+        "backend/services/coarena_sync_service.py",
+        "backend/services/carbon_board_syncs.py",
+        "backend/services/live_leaderboard_sync.py",
+    ),
     "sync_arc_prize": ("backend/services/arc_prize_sync_service.py",),
     "import_hf_daily_papers": ("backend/services/organization_sync_service.py",),
     "enqueue_hf_daily_paper_curation": (
@@ -207,7 +205,6 @@ _OWNED_SERVICE_PATHS: Mapping[str, tuple[str, ...]] = {
         "backend/services/new_benchmark_recheck_service.py",
     ),
     "scan_model_releases": ("backend/services/model_release_radar_service.py",),
-    "discover_x_threads": ("backend/services/x_thread_discovery_service.py",),
     "refresh_x_post_likes": ("backend/services/x_post_likes_service.py",),
     "warm_paper_suggested_questions": (
         "backend/services/paper_suggested_questions_service.py",
@@ -338,7 +335,6 @@ _FOCUSED_TESTS: Mapping[str, tuple[str, ...]] = {
         "backend/tests/curation/test_new_benchmark_rechecks.py",
     ),
     "scan_model_releases": ("backend/tests/test_model_release_radar_service.py",),
-    "discover_x_threads": ("backend/tests/test_x_thread_discovery_service.py",),
     "refresh_x_post_likes": ("backend/tests/test_x_post_likes_service.py",),
     "warm_paper_suggested_questions": (
         "backend/tests/test_paper_suggested_questions_warm_service.py",
@@ -499,7 +495,7 @@ class PwcCronRetrier:
         self.executable = executable
 
     def __call__(self, job_name: str) -> int:
-        if job_name not in _SAFE_RETRIES or job_name not in COMMANDS:
+        if job_name not in SAFE_JOBS or job_name not in COMMANDS:
             raise ValueError("CRON retry is not allowlisted")
         return subprocess.run(
             [self.executable, str(self.run_id), job_name],
@@ -751,7 +747,7 @@ def build_cron_repair_contracts(
         launcher = commands.get(definition.id)
         retry = (
             ("pwc-cron", definition.id)
-            if definition.id in _SAFE_RETRIES and launcher is not None
+            if definition.id in SAFE_JOBS and launcher is not None
             else None
         )
         contracts[definition.id] = CronRepairContract(

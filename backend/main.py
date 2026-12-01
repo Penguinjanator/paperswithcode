@@ -257,8 +257,7 @@ async def lifespan(app: FastAPI):
                     operations.append(reconcile_expired_detached_turns)
                 if settings.chat_openai_direct_enabled:
                     operations.append(reconcile_openai_accounting)
-                if settings.chat_durable_turn_dispatch_enabled:
-                    operations.append(cleanup_terminal_turn_journals)
+                operations.append(cleanup_terminal_turn_journals)
                 today = datetime.now(UTC).date()
                 if latency_cleanup_date != today:
 
@@ -529,6 +528,7 @@ def create_app() -> FastAPI:
         tasks,
         thumbnails,
         x_post_requests,
+        x_thread_worklist,
     )
 
     app.include_router(agent_discovery.router, tags=["agent_discovery"])
@@ -576,6 +576,7 @@ def create_app() -> FastAPI:
     app.include_router(codex_add_evals.router, prefix="/api/v1", tags=["admin"])
     app.include_router(codex_enrich_paper.router, prefix="/api/v1", tags=["admin"])
     app.include_router(x_post_requests.router, prefix="/api/v1", tags=["admin"])
+    app.include_router(x_thread_worklist.router, prefix="/api/v1")
     app.include_router(
         codex_curation_callbacks.router, prefix="/api/v1", tags=["admin"]
     )

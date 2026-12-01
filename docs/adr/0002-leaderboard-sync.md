@@ -6,15 +6,15 @@ Decisions moved out of backend code comments. Each section names the code it gov
 
 ## 3D Arena sync treats a validated upstream response as authoritative
 
-A successful, validated 3D Arena response is authoritative for which models exist: managed rows whose model disappeared are deleted, while rows for models still present but temporarily unresolved are protected. Duplicate leftovers for the same model with a stale source URL are deleted so the canonical Space URL row is the only managed copy.
+A successful, validated 3D Arena response is authoritative for which models exist: the shared engine retires managed rows whose model disappeared, while rows for models still present but temporarily unresolved are kept. A run on which the Space keeps answering 429 after its retries is skipped and leaves the rows as they are.
 
-Code: `backend/services/three_d_arena_sync_service.py::ThreeDArenaSyncService.sync`
+Code: `backend/services/three_d_arena_sync_service.py::BOARD`, `backend/services/carbon_board_syncs.py::BoardSync.skip_statuses`
 
 ## 3D Arena unknown models use the product name as their lab
 
 The 3D Arena Space publishes no organization for its models. Unknown models are passed to the shared matcher with the product name standing in for the lab, because using "3D Arena" would make the leaderboard Space itself look like a first-party source for the release radar.
 
-Code: `backend/services/three_d_arena_sync_service.py::ThreeDArenaSyncService.sync`
+Code: `backend/services/three_d_arena_sync_service.py::leaderboard_entries`
 
 ## A new Intelligence Index version retires unlisted older rows
 
@@ -84,9 +84,9 @@ Code: `backend/services/coarena_sync_service.py::MODEL_PAPER_IDENTITIES`
 
 ## CoArena rows are keyed by stable id after upstream dropped model
 
-On 2026-11-13 CoArena removed the provider model field from its leaderboard rows. The parser now treats the stable id as the paper-identity key and name only as the display label; both are required and must be unique.
+On 2026-11-13 CoArena removed the provider model field from its leaderboard rows. The parser treats the stable id as the paper-identity key (`LeaderboardEntry.upstream_id`) and the name as the display label the engine publishes; both are required and must be unique. The engine records the id in each managed methodology (`[upstream id …]`) and matches rows by it, so a display rename revises the existing row instead of retiring it.
 
-Code: `backend/services/coarena_sync_service.py::parse_coarena_leaderboard`
+Code: `backend/services/coarena_sync_service.py::parse_coarena_leaderboard`, `backend/services/live_leaderboard_sync.py::LeaderboardEntry.key`
 
 ## Curated exact names are the trust boundary for synced model identities
 
@@ -116,17 +116,17 @@ Upstream DeepSWE model slugs are mapped to papers through MODEL_PAPER_IDENTITIES
 
 Code: `backend/services/deepswe_sync_service.py::MODEL_PAPER_IDENTITIES`
 
-## DeepSWE sync adopts hand-imported legacy rows
+## DeepSWE rows follow each model's best configuration by upstream slug
 
-Some DeepSWE v1.1 rows were imported by hand before the managed sync existed. LEGACY_MODEL_NAMES maps upstream slugs to those legacy model names so the first sync adopts the rows instead of creating duplicate leaderboard entries. Removing an entry before adoption would duplicate that model.
+The board keeps one row per model: its best configuration, named with its reasoning effort (for example "Claude Opus 5 (max)"). Rows are keyed by the upstream model slug recorded in the methodology, so when a better configuration with a different effort appears the engine renames the existing row instead of adding a second one. The hand-imported rows that LEGACY_MODEL_NAMES once adopted were all keyed by slug before the move onto the shared engine, which adopts them through `legacy_key`; hand-imported rows on the board are never adopted (`adopt_unmanaged=False`).
 
-Code: `backend/services/deepswe_sync_service.py::LEGACY_MODEL_NAMES`
+Code: `backend/services/deepswe_sync_service.py::BOARD`, `backend/services/live_leaderboard_sync.py::LiveLeaderboard.effort_in_model_name`
 
 ## DeepSWE sync deletes only managed rows absent from a validated response
 
-A validated upstream response is authoritative for which models exist. The sync deletes managed rows whose model key no longer appears upstream, but keeps rows for models still present even if they cannot currently be resolved to a paper, so a transient match failure never drops a live entry.
+A validated upstream response is authoritative for which models exist. The shared engine deletes managed rows whose model slug no longer appears upstream, but keeps rows for models still present even if they cannot currently be resolved to a paper, so a transient match failure never drops a live entry.
 
-Code: `backend/services/deepswe_sync_service.py::DeepSweSyncService.sync`
+Code: `backend/services/live_leaderboard_sync.py::LiveLeaderboardSyncService.sync`
 
 ## Drex Max maps to its technical report
 
@@ -204,13 +204,13 @@ Code: `backend/services/live_leaderboard_sync.py::LiveLeaderboardSyncService.syn
 
 FCI is refitted on every FrontierCS update, so a row the board no longer lists keeps a score from an older fit that no longer compares with current rows. A validated response is therefore authoritative: the sync deletes managed rows whose upstream model name and harness, recorded in the methodology, are no longer listed. Rows for entries still listed but unresolved, and rows not written by the sync, are kept.
 
-Code: `backend/services/frontiercs_2_sync_service.py::FrontierCS2SyncService.sync`
+Code: `backend/services/frontiercs_2_sync_service.py::BOARD`, `backend/services/live_leaderboard_sync.py::LiveLeaderboardSyncService.sync`
 
 ## FrontierCS effort variants collapse to one best row per model
 
 Different reasoning-effort settings of one model map to the same catalog model name. The FrontierCS board keeps only the best row per (paper, model name, harness), consistent with the rule that a leaderboard shows each model's best eval per paper.
 
-Code: `backend/services/frontiercs_2_sync_service.py::FrontierCS2SyncService.sync`
+Code: `backend/services/live_leaderboard_sync.py::LiveLeaderboardSyncService.sync`
 
 ## FrontierCS entries link to papers only through reviewed exact model names
 
@@ -476,9 +476,9 @@ Code: `backend/services/open_tts_sync_service.py::LANGUAGE_BOARDS`
 
 ## Open TTS publishes only models with a dedicated arXiv paper
 
-The Open TTS model catalog was reviewed against the model cards linked from the default leaderboard on 2026-09-11. Only models with a dedicated arXiv paper are published as leaderboard rows; others are left to the shared matcher or release radar.
+The Open TTS model catalog was reviewed against the model cards linked from the default leaderboard on 2026-09-11. Only models with a dedicated arXiv paper are published as leaderboard rows; others are left to the shared matcher, which publishes them only when their paper is paper-backed (`paper_backed_only`), or to the release radar. Rows are keyed by Hub model id; pre-engine rows are adopted by the model id in their `hf_model_url`.
 
-Code: `backend/services/open_tts_sync_service.py::MODEL_CATALOG`
+Code: `backend/services/open_tts_sync_service.py::MODEL_PAPER_IDENTITIES`
 
 ## Open TTS setup treats the first BENCHMARKS entry as the parent board
 
@@ -668,21 +668,45 @@ Code: `backend/services/surge_chartography_sync_service.py::DATASET_SLUG`
 
 ## TabArena imputed scores do not set uses_additional_data
 
-TabArena imputes missing benchmark scores. That imputation is an estimation step, not evidence the model used extra training data, so synced rows always set uses_additional_data = False.
+TabArena imputes missing benchmark scores. That imputation is an estimation step, not evidence the model used extra training data, so synced rows always set uses_additional_data = False, as the shared engine does for every board.
 
-Code: `backend/services/tabarena_sync_service.py::TabArenaSyncService.sync`
+Code: `backend/services/live_leaderboard_sync.py::LiveLeaderboardSyncService.sync`
 
-## TabArena links resolve to arXiv papers only through curated mappings
+## TabArena models resolve to papers through a reviewed manifest
 
-TabArena entry links that point at another canonical surface (Nature, GitHub, OpenReview) map to a local arXiv paper only through the exact-URL URL_ARXIV_OVERRIDES table. All other non-arXiv links resolve only through curated source, repository, project-page or Hugging Face artifact associations in the database, never by fuzzy matching.
+TabArena models map to their introducing papers through a reviewed manifest of bare model names, and every variant (default, tuned, tuned + ensembled) of a model shares its paper. The manifest was frozen on 2026-12-01 from the link resolution the bespoke sync performed (arXiv links, the curated Nature/GitHub/OpenReview overrides, and curated source, repository, project-page and Hugging Face associations), so the rows kept their papers when the board moved onto the shared engine.
 
-Code: `backend/services/tabarena_sync_service.py::URL_ARXIV_OVERRIDES`
+Code: `backend/services/tabarena_sync_service.py::MODEL_IDENTITIES`
 
-## TabArena separates unknown models from missing arXiv papers
+## TabArena matches unknown models by their bare name
 
-Entries whose link has no indexed paper go to the shared leaderboard model matcher, and unmatched ones become release-radar signals. An entry whose arXiv paper is simply not indexed is reported as a catalog gap rather than an unknown model.
+Models outside the manifest go to the shared leaderboard model matcher under their bare name, without the TabArena variant, so all variants of a released model match it and the release radar gets one signal per model. A reviewed model whose paper is not indexed is reported as a missing paper rather than an unknown model.
 
-Code: `backend/services/tabarena_sync_service.py::TabArenaSyncService.sync`
+Code: `backend/services/tabarena_sync_service.py::leaderboard_entries`, `backend/services/live_leaderboard_sync.py::LeaderboardEntry.match_name`
+
+## One feed publishes several boards as lanes
+
+Some upstream feeds publish one board per subset, language or version. `LaneSync` fetches the feed once and returns each lane's entries keyed by dataset slug. The shared job then syncs every lane with its own `LiveLeaderboard` in turn. A feed that returns a different set of lanes fails the run before any lane is written. Each lane commits on its own, so one lane can be revised while a later lane fails. The job logs a single `Papers processed` total, because the CRON log parser keeps only the last such line. Open TTS publishes 23 lanes this way: English, the core-language average, and 21 single languages.
+
+Code: `backend/services/carbon_board_syncs.py::LaneSync`, `.github/workflows/scripts/utils/live_leaderboard_job.py`
+
+## Error-rate boards keep the lower value, and some publish only paper-backed matches
+
+`lower_is_better` marks a board's primary metric as an error rate (Open TTS WER), so when two entries resolve to one row the engine keeps the lower value. `paper_backed_only` publishes an auto-matched model only when its paper is on arXiv or is a technical report; model cards and release posts are not papers for the speech boards. Reviewed identities are trusted as they stand. An entry may carry its own Hub model link (`LeaderboardEntry.hf_model_url`), which a new row records ahead of the identity's link.
+
+Code: `backend/services/live_leaderboard_sync.py::LiveLeaderboard`
+
+## A live board ranks by one metric and publishes the rest beside it
+
+Some boards list several scores per entry from one feed (ProgramBench's resolved, almost-resolved and average test pass rates, FrontierCS 2's pass rate and FCI). The engine keeps one row per entry: `LiveLeaderboard.metric` selects, deduplicates and ranks, and `extra_metrics` names the secondary metrics an entry may carry. The engine writes those secondary metrics on the same row, reranks them, and removes them with the primary metric when it retires a row. On a row it publishes, it drops a declared secondary metric that the entry no longer lists. An entry that carries a metric the board did not declare fails the run, so a feed change cannot write metrics the benchmark has not configured.
+
+Code: `backend/services/live_leaderboard_sync.py::LiveLeaderboard`, `backend/services/live_leaderboard_sync.py::LiveLeaderboardSyncService.sync`
+
+## Boards moved onto the shared engine adopt their pre-engine rows
+
+CoArena, TabArena and 3D Arena ran bespoke syncs that wrote the same managed prefix but keyed rows differently (CoArena by the upstream id in the methodology, the other two by model name). Each board's `legacy_key` reads that key so the engine revises those rows in place, keeping their ids, papers and `evaluated_on`, and retires the ones whose key left the board, instead of deleting and recreating every row. DeepSWE and ProgramBench read the `upstream_model=` and `upstream_id=` slugs; FrontierCS 2 reads the quoted name and parenthesised harness, which together form the engine's entry label.
+
+Code: `backend/services/live_leaderboard_sync.py::LiveLeaderboardSyncService._row_label`
 
 ## Task tagging tracks papers in memory because the session does not autoflush
 
@@ -710,7 +734,7 @@ The Artificial Analysis Decision Index sync keeps reviewed contestant slugs ('<h
 
 The Open ASR sync keeps an exact, reviewed map from Hub model IDs to arXiv papers. Models without a defensible paper stay unmatched rather than being bound by guesswork; rows carried over from the legacy importer supplied continuity for the first live synchronization.
 
-ProgramBench sync maps exact upstream run IDs to reviewed official release pages. Displayed model labels are not trusted, and new runs stay unpublished until their model identity has been reviewed and added to the map.
+ProgramBench sync maps exact upstream run IDs to reviewed official release pages. Displayed model labels are not trusted for reviewed runs. Since the move onto the shared engine, a new run no longer fails the job: like on the other engine boards, it is published only when the catalog matcher names its model (without the effort suffix) unambiguously, and is otherwise reported to the release radar.
 
 Code: `backend/services/arc_prize_sync_service.py::SELECTOR_PAPER_IDENTITIES`, `backend/services/artificial_analysis_decision_sync_service.py::MODEL_PAPER_IDENTITIES`, `backend/services/open_asr_sync_service.py::MODEL_PAPER_ARXIV_IDS`, `backend/services/programbench_sync_service.py::MODEL_PAPER_IDENTITIES`
 

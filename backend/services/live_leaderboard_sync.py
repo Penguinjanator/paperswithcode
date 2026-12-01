@@ -1,4 +1,4 @@
-"""Shared engine for single-metric live leaderboard syncs.
+"""Shared engine for live leaderboard syncs.
 
 A board module parses its official leaderboard into ``LeaderboardEntry`` rows
 and declares a reviewed ``ModelIdentity`` map; this engine resolves papers,
@@ -10,13 +10,20 @@ models without restating them (``retire_missing=False``), is kept and reported.
 
 A managed methodology is the sync's head followed by any reviewer notes. The
 engine rewrites the head on every run and keeps the notes; adopting a
-hand-imported row keeps its methodology as the notes.
+hand-imported row keeps its methodology as the notes. A board migrated from a
+bespoke sync names each pre-engine row's upstream key with ``legacy_key``, so
+the engine revises those rows in place instead of recreating them.
+
+A board ranks by one metric and may publish secondary metrics from the same
+upstream row (``extra_metrics``); the engine writes, reranks, and retires them
+with the primary metric.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -27,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from backend.models.database import (
     Evaluation,
+    Paper,
     PaperTask,
 )
 from backend.services.evaluation_service import EvaluationService
@@ -36,6 +44,7 @@ from backend.services.leaderboard_model_matching_service import (
 )
 from backend.services.leaderboard_sync_catalog import (
     ModelIdentity,
+    is_paper_backed,
     resolve_identity_papers,
     resolve_leaderboard,
     score_matches,
@@ -54,10 +63,25 @@ class LeaderboardEntry:
     lab: str = ""
     source_url: str | None = None
     evaluated_on: date | None = None
+    upstream_id: str | None = None
+    match_name: str | None = None
+    extra_metrics: dict[str, float | Decimal] = field(default_factory=dict)
+    hf_model_url: str | None = None
 
     @property
     def label(self) -> str:
         return f"{self.name} ({self.harness})" if self.harness else self.name
+
+    @property
+    def key(self) -> str:
+        """The reviewed-identity key: the board's stable id, else its name."""
+        return self.upstream_id or self.name
+
+    @property
+    def model(self) -> LeaderboardModel:
+        """The model the catalog matcher looks up: ``match_name`` drops any
+        board-specific variant from the upstream name."""
+        return LeaderboardModel(self.match_name or self.name, self.lab)
 
 
 @dataclass(frozen=True)
@@ -70,7 +94,19 @@ class LiveLeaderboard:
 
     An auto-matched entry is named after its catalog model, so the settings of
     one model share a row; ``effort_in_model_name`` keeps the upstream name
-    with its effort setting instead, for boards whose reviewed names do.
+    with its effort setting instead, for boards whose reviewed names do. On a
+    board keyed by upstream ids, the reviewed names are ids, so it names
+    reviewed rows after the upstream entry too.
+
+    ``extra_metrics`` names the secondary metrics an entry may carry; rows are
+    selected, deduplicated, and ranked by ``metric`` alone, which
+    ``lower_is_better`` marks as an error rate.
+
+    ``paper_backed_only`` publishes an auto-matched model only when its paper
+    is on arXiv or is a technical report; reviewed identities are trusted.
+
+    ``legacy_key`` reads the upstream key (``LeaderboardEntry.key``) from a
+    row that a bespoke pre-engine sync wrote under the same managed prefix.
     """
 
     source: str
@@ -87,6 +123,15 @@ class LiveLeaderboard:
     adopt_unmanaged: bool = True
     effort_in_model_name: bool = False
     retire_missing: bool = True
+    legacy_key: Callable[[Evaluation], str | None] | None = None
+    extra_metrics: tuple[str, ...] = ()
+    lower_is_better: bool = False
+    paper_backed_only: bool = False
+
+    @property
+    def metrics(self) -> tuple[str, ...]:
+        """The primary metric followed by the secondary metrics it publishes."""
+        return (self.metric, *self.extra_metrics)
 
     @property
     def managed_prefix(self) -> str:
@@ -104,9 +149,11 @@ class LiveLeaderboard:
 
     @property
     def managed_label(self) -> re.Pattern[str]:
-        """Match a managed methodology, capturing the upstream entry label."""
+        """Match a managed methodology, capturing the upstream entry label and,
+        for a board with stable ids, the entry's upstream id."""
         return re.compile(
-            f'{re.escape(self.managed_prefix)} Official leaderboard entry "(?P<label>.*?)": '
+            f"{re.escape(self.managed_prefix)} Official leaderboard entry "
+            r'"(?P<label>.*?)"(?: \[upstream id (?P<upstream_id>[^\]]+)\])?: '
         )
 
 
@@ -122,6 +169,7 @@ class LiveSyncStats:
     auto_matched: list[str] = field(default_factory=list)
     unreviewed: list[str] = field(default_factory=list)
     missing_papers: list[str] = field(default_factory=list)
+    not_paper_backed: list[str] = field(default_factory=list)
     missing_upstream: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
 
@@ -202,6 +250,12 @@ def fetch_text(
             active_client.close()
 
 
+def _published_value(stored: Any, value: float | Decimal) -> Any:
+    """Keep a stored value that rounds to the listed one, else take the listing."""
+    listed = value if isinstance(value, Decimal) else Decimal(str(value))
+    return stored if score_matches(stored, listed) else float(value)
+
+
 def check_entry_count(entries: list, what: str, low: int, high: int) -> None:
     if not low <= len(entries) <= high:
         raise ValueError(f"{what} has {len(entries)} entries; expected {low}-{high}")
@@ -216,9 +270,10 @@ class LiveLeaderboardSyncService:
 
     def _methodology(self, entry: LeaderboardEntry, notes: str) -> str:
         board = self.board
+        upstream_id = f" [upstream id {entry.upstream_id}]" if entry.upstream_id else ""
         parts = [
             f"{board.managed_prefix} Official leaderboard entry "
-            f'"{entry.label}": {entry.detail}, listed at {board.url}.',
+            f'"{entry.label}"{upstream_id}: {entry.detail}, listed at {board.url}.',
             board.protocol,
             notes,
         ]
@@ -229,6 +284,26 @@ class LiveLeaderboardSyncService:
         head = self.board.managed_head.match((row.methodology or "").strip())
         return (head and head.group("notes")) or ""
 
+    def _row_label(self, row: Evaluation, labels_by_key: dict[str, str]) -> str | None:
+        """Return the upstream label a managed row publishes, or None if unmanaged.
+
+        A row that records an upstream id, or a pre-engine row's key, maps to
+        that entry's current label, so a renamed entry keeps its row. A key
+        that left the board stays bare, which is not an upstream label, so the
+        row retires like any other managed row.
+        """
+        board = self.board
+        methodology = row.methodology or ""
+        if label := board.managed_label.match(methodology):
+            if upstream_id := label["upstream_id"]:
+                return labels_by_key.get(upstream_id, upstream_id)
+            return label["label"]
+        if board.legacy_key is None or not methodology.startswith(board.managed_prefix):
+            return None
+        if (key := board.legacy_key(row)) is None:
+            return None
+        return labels_by_key.get(key, key)
+
     def sync(
         self,
         entries: list[LeaderboardEntry],
@@ -236,14 +311,21 @@ class LiveLeaderboardSyncService:
         commit: bool = True,
     ) -> LiveSyncStats:
         board = self.board
+        for entry in entries:
+            if unknown := set(entry.extra_metrics) - set(board.extra_metrics):
+                raise ValueError(
+                    f"{board.source} entry {entry.label!r} carries undeclared "
+                    f"metrics {sorted(unknown)!r}"
+                )
         fetched = len(entries)
         upstream_labels = {e.label for e in entries}
-        entries = [e for e in entries if e.name not in board.excluded]
-        reviewed = [e for e in entries if e.name in board.identities]
+        labels_by_key = {e.key: e.label for e in entries}
+        entries = [e for e in entries if e.key not in board.excluded]
+        reviewed = [e for e in entries if e.key in board.identities]
         reviewed_models = {
             (
-                board.identities[e.name].paper_key,
-                board.identities[e.name].model_name,
+                board.identities[e.key].paper_key,
+                board.identities[e.key].model_name,
                 e.harness,
             )
             for e in reviewed
@@ -260,34 +342,51 @@ class LiveLeaderboardSyncService:
                 board.source,
                 board.task_slug,
                 board.dataset_slug,
-                (board.metric,),
+                board.metrics,
             )
             paper_ids = resolve_identity_papers(self.db, board.identities.values())
-            new_entries = [e for e in entries if e.name not in board.identities]
+            new_entries = [e for e in entries if e.key not in board.identities]
             matcher = LeaderboardModelMatcher(
                 self.db,
                 provider=board.provider,
                 leaderboard_name=board.source,
                 leaderboard_url=board.url,
             )
-            matched = matcher.match(
-                [LeaderboardModel(e.name, e.lab) for e in new_entries]
-            )
+            matched = matcher.match([e.model for e in new_entries])
             selected = []
             for entry in reviewed:
-                identity = board.identities[entry.name]
+                identity = board.identities[entry.key]
+                model_name = (
+                    entry.name
+                    if board.effort_in_model_name and entry.upstream_id
+                    else identity.model_name
+                )
                 selected.append(
                     (
                         paper_ids.get(identity.paper_key),
-                        identity.model_name + board.model_name_suffix,
+                        model_name + board.model_name_suffix,
                         identity.is_open,
-                        identity.hf_model_url,
+                        entry.hf_model_url or identity.hf_model_url,
                         entry,
                     )
                 )
+            backed_papers = (
+                {
+                    paper.id
+                    for paper in self.db.query(Paper)
+                    .filter(Paper.id.in_({m.paper_id for m in matched.values()}))
+                    .all()
+                    if is_paper_backed(paper)
+                }
+                if board.paper_backed_only
+                else None
+            )
             for entry in new_entries:
-                if (match := matched.get(entry.name)) is None:
+                if (match := matched.get(entry.model.name)) is None:
                     stats.unreviewed.append(entry.label)
+                    continue
+                if backed_papers is not None and match.paper_id not in backed_papers:
+                    stats.not_paper_backed.append(entry.label)
                     continue
                 model_name = (
                     entry.name if board.effort_in_model_name else match.model_name
@@ -297,17 +396,13 @@ class LiveLeaderboardSyncService:
                         match.paper_id,
                         model_name + board.model_name_suffix,
                         match.is_open,
-                        match.hf_model_url,
+                        entry.hf_model_url or match.hf_model_url,
                         entry,
                     )
                 )
                 stats.auto_matched.append(entry.label)
             matcher.report_unmatched(
-                [
-                    LeaderboardModel(e.name, e.lab)
-                    for e in new_entries
-                    if e.name not in matched
-                ]
+                [e.model for e in new_entries if e.model.name not in matched]
             )
             best: dict[tuple[int, str, str | None], tuple] = {}
             for item in selected:
@@ -316,7 +411,11 @@ class LiveLeaderboardSyncService:
                     stats.missing_papers.append(entry.label)
                     continue
                 key = (paper_id, model_name, entry.harness)
-                if key not in best or entry.value > best[key][4].value:
+                if key not in best:
+                    best[key] = item
+                elif board.lower_is_better and entry.value < best[key][4].value:
+                    best[key] = item
+                elif not board.lower_is_better and entry.value > best[key][4].value:
                     best[key] = item
 
             rows = [
@@ -337,8 +436,8 @@ class LiveLeaderboardSyncService:
                 rows_by_identity.setdefault(
                     (row.paper_id, row.model_name, row.harness), row
                 )
-                if label := board.managed_label.match(row.methodology or ""):
-                    managed_by_label.setdefault((row.paper_id, label["label"]), row)
+                if label := self._row_label(row, labels_by_key):
+                    managed_by_label.setdefault((row.paper_id, label), row)
                 elif not (row.methodology or "").startswith(board.managed_prefix):
                     unmanaged_by_model.setdefault((row.paper_id, row.model_name), row)
             linked_paper_ids = {
@@ -394,17 +493,32 @@ class LiveLeaderboardSyncService:
                     stats.adopted += 1
                 else:
                     notes, managed = self._managed_notes(row), True
-                stored = (row.metrics or {}).get(board.metric)
-                listed = (
-                    entry.value
-                    if isinstance(entry.value, Decimal)
-                    else Decimal(str(entry.value))
-                )
-                value = stored if score_matches(stored, listed) else float(entry.value)
+                stored = row.metrics or {}
+                listed = {board.metric: entry.value, **entry.extra_metrics}
+                published_metrics = {
+                    metric: _published_value(stored.get(metric), listed[metric])
+                    for metric in board.metrics
+                    if metric in listed
+                }
+                current = {
+                    metric: stored[metric]
+                    for metric in board.metrics
+                    if metric in stored
+                }
                 methodology = self._methodology(entry, notes)
-                if managed and (stored, row.methodology) != (value, methodology):
+                if managed and (current, row.methodology) != (
+                    published_metrics,
+                    methodology,
+                ):
                     stats.changed += 1
-                row.metrics = {**(row.metrics or {}), board.metric: value}
+                row.metrics = {
+                    **{
+                        metric: value
+                        for metric, value in stored.items()
+                        if metric not in board.metrics
+                    },
+                    **published_metrics,
+                }
                 row.methodology = methodology
                 row.best_metric = board.metric
                 if entry.evaluated_on is not None:
@@ -418,14 +532,10 @@ class LiveLeaderboardSyncService:
                 published.add(id(row))
                 stats.matched += 1
 
-            reranked = {board.metric}
+            reranked = set(board.metrics)
             for row in rows:
-                label = board.managed_label.match(row.methodology or "")
-                if (
-                    id(row) in published
-                    or label is None
-                    or label["label"] in upstream_labels
-                ):
+                label = self._row_label(row, labels_by_key)
+                if id(row) in published or label is None or label in upstream_labels:
                     continue
                 name = (
                     f"{row.model_name} ({row.harness})"
@@ -438,11 +548,11 @@ class LiveLeaderboardSyncService:
                 remaining = {
                     metric: value
                     for metric, value in row.metrics.items()
-                    if metric != board.metric
+                    if metric not in board.metrics
                 }
                 if remaining:
                     row.metrics = remaining
-                    if row.best_metric == board.metric:
+                    if row.best_metric in board.metrics:
                         row.best_metric = next(iter(remaining))
                     reranked.add(row.best_metric)
                     row.updated_at = now
