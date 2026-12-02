@@ -32,6 +32,7 @@ from datetime import date
 from typing import List, Optional
 
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.config import get_settings
 from backend.database.paper_merge import find_arxiv_paper_for_title
@@ -51,7 +52,7 @@ from backend.models.database import (
     Repository as DBRepository,
 )
 from backend.services.hf_artifact_service import sync_explicit_hf_artifact_links
-from backend.services.paper_service import PaperService
+from backend.services.papers.service import PaperService
 from backend.utils.exceptions import DatabaseError
 from backend.utils.github_utils import normalize_github_url, parse_github_url
 from backend.utils.hf_utils import (
@@ -232,7 +233,7 @@ class ExternalResourceService:
             if commit:
                 self.db.rollback()
             raise
-        except Exception as exc:
+        except SQLAlchemyError as exc:
             if commit:
                 self.db.rollback()
             logger.exception("Failed to ingest external resource %s", source_url)

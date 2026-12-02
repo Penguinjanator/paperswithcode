@@ -1,5 +1,6 @@
 """Parsing and sync tests for the frontier boards added with Gemini 4 Carbon."""
 
+import re
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -29,14 +30,14 @@ from backend.models.database import (
     TaskDataset,
     TaskDatasetMetric,
 )
-from backend.services import carbon_board_syncs as boards
-from backend.services.carbon_board_identities import IDENTITIES
-from backend.services.leaderboard_model_matching_service import (
+from backend.services.leaderboard_sync import boards
+from backend.services.leaderboard_sync.board_identities import IDENTITIES
+from backend.services.leaderboard_sync.model_matching import (
     family_lab,
     link_owner,
     vendor_label_model,
 )
-from backend.services.live_leaderboard_sync import (
+from backend.services.leaderboard_sync.engine import (
     LeaderboardEntry,
     LiveLeaderboard,
     LiveLeaderboardSyncService,
@@ -392,6 +393,19 @@ def test_every_board_has_identities_and_a_configured_fetcher():
         "sync_programbench",
         "sync_frontiercs_2",
         "sync_open_tts",
+        "sync_frontiercode",
+        "sync_parsebench",
+        "sync_parsebench_2",
+        "sync_extractbench",
+        "sync_artificial_analysis",
+        "sync_arc_prize",
+        "sync_mmteb_overall",
+        "sync_mmeb_v2",
+        "sync_mmeb_v3",
+        "sync_open_asr",
+        "sync_physics_iq_verified",
+        "sync_rsi_inference",
+        "sync_sle",
     }
     for sync in boards.BOARD_SYNCS.values():
         for board in sync.boards:
@@ -638,7 +652,12 @@ def test_aa_boards_keep_models_they_stop_listing():
         for job, sync in boards.BOARD_SYNCS.items()
         for board in sync.boards
         if not board.retire_missing
-    } == {"sync_critpt", "sync_critpt_v2", "sync_terminal_bench_science"}
+    } == {
+        "sync_critpt",
+        "sync_critpt_v2",
+        "sync_terminal_bench_science",
+        "sync_artificial_analysis",
+    }
 
 
 def test_rows_carrying_another_boards_metric_only_lose_this_metric():
@@ -953,3 +972,23 @@ def test_collapse_floor_counts_distinct_models_not_labels():
     ]
     with pytest.raises(RuntimeError, match="only 2 reviewed models"):
         LiveLeaderboardSyncService(session, board).sync(entries)
+
+
+def test_every_shared_job_script_names_a_registered_sync():
+    """A script on the shared job must name a BOARD_SYNCS job (one per lane
+    for scripts that take a lane), or the job fails before fetching."""
+    scripts = Path(__file__).parents[3] / ".github/workflows/scripts/hourly"
+    for script in sorted(scripts.glob("*.py")):
+        source = script.read_text()
+        if "live_leaderboard_job import" not in source:
+            continue
+        call = re.search(r'main\(\s*"([a-z0-9_]+)"', source)
+        assert call, script.name
+        lanes = re.search(r"lanes=\(([^)]*)\)", source)
+        names = (
+            [f"{call[1]}_{lane}" for lane in re.findall(r'"([a-z0-9]+)"', lanes[1])]
+            if lanes
+            else [call[1]]
+        )
+        for name in names:
+            assert name in boards.BOARD_SYNCS, (script.name, name)

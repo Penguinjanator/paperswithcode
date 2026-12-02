@@ -19,7 +19,7 @@ from backend.models.chat import (
 from backend.routers import chat as chat_router
 from backend.services import chat_application_service as chat_application
 from backend.services import chat_admission_service as chat_admission
-from backend.services.chat_sandbox_spend_service import ChatComputeDisabled
+from backend.services.chat_spend.sandbox_spend import ChatComputeDisabled
 from backend.services.chat_session_service import (
     ChatServiceError,
     TurnAdmission,
@@ -453,6 +453,9 @@ def test_chat_endpoint_rejects_when_capacity_is_occupied(monkeypatch, caplog):
         def __exit__(self, *_args):
             return None
 
+        def commit(self):
+            return None
+
         def rollback(self):
             return None
 
@@ -557,6 +560,9 @@ def test_stream_endpoint_rejects_nonexistent_active_qualification_scope(
             return self
 
         def __exit__(self, *_args):
+            return None
+
+        def commit(self):
             return None
 
         def rollback(self):

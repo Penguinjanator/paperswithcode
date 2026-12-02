@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
+import psycopg2
+
 from backend.config import get_settings
 from backend.services.cron import evidence, scheduler_evidence
 from backend.services.cron.evidence import (
@@ -28,7 +30,7 @@ from backend.services.cron.output_policies import (
     OutputPolicy,
 )
 from backend.services.cron.timestamps import minutes_since, to_iso8601, utcnow
-from backend.services.cron_registry import CronJobDefinition, list_cron_jobs
+from backend.services.cron.registry import CronJobDefinition, list_cron_jobs
 
 PlaneVerdict = tuple[str, List[str], List[str]]
 
@@ -485,7 +487,7 @@ def collect_shared_evidence(
     def collect_database():
         try:
             return evidence.fetch_db_freshness_batch(list(definitions))
-        except Exception as exc:
+        except psycopg2.Error as exc:
             return {
                 job.id: {
                     "freshness_error": _sanitized_adapter_error(
