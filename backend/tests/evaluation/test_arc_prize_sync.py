@@ -227,6 +227,65 @@ def test_parser_rejects_truncation_wrong_dataset_and_invalid_scores():
         parse_arc_prize_leaderboard(payload, config)
 
 
+def test_parser_skips_kaggle_competition_rows_and_rejects_other_result_urls():
+    config = VersionConfig(
+        "test",
+        "https://example.test",
+        "expected",
+        "ARC-Test",
+        "arc-test",
+        "Accuracy",
+        1,
+        3,
+    )
+    model = {
+        "modelId": "model",
+        "modelGroup": "group",
+        "modelDisplayName": "Model",
+        "modelType": "CoT",
+        "datasetId": "expected",
+        "datasetDisplayName": "ARC-Test",
+        "score": 0.5,
+        "resultsUrl": "/results/model",
+        "display": True,
+    }
+    winner = {
+        **model,
+        "modelId": "fields-model-2026",
+        "modelGroup": "Kaggle",
+        "modelDisplayName": "Yi-Chia Chen @ Fields Model",
+        "modelType": "Custom",
+        "score": 0.9125,
+        "resultsUrl": "/competitions/2026#arc-agi-2-winners",
+    }
+    writeup = {
+        **winner,
+        "modelId": "tufa-labs-2026",
+        "modelDisplayName": "Tufa Labs",
+        "score": 0.7256,
+        "resultsUrl": (
+            "https://www.kaggle.com/competitions/arc-prize-2026-arc-agi-3/"
+            "writeups/general-approaches-now-beat-domain-specific-tricks"
+        ),
+    }
+    payload = {
+        "version": "test",
+        "generatedAt": "2026-12-04T23:23:47.831Z",
+        "evaluations": [winner, writeup, model],
+    }
+
+    snapshot = parse_arc_prize_leaderboard(payload, config)
+
+    assert [entry.model_id for entry in snapshot.entries] == ["model"]
+    writeup["resultsUrl"] = "https://www.kaggle.com/models/tufa-labs"
+    with pytest.raises(ValueError, match="resultsUrl is invalid"):
+        parse_arc_prize_leaderboard(payload, config)
+    writeup["resultsUrl"] = "/competitions/2026#arc-agi-3-winners"
+    winner["resultsUrl"] = "/leaderboard/fields-model-2026"
+    with pytest.raises(ValueError, match="resultsUrl is invalid"):
+        parse_arc_prize_leaderboard(payload, config)
+
+
 def test_v3_parser_accepts_leaderboard_growth_past_one_hundred_rows():
     config = VERSION_CONFIGS["v3"]
     payload = {
