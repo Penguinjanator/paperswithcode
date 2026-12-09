@@ -38,7 +38,7 @@ The goal is to split up those tasks in the future.
 - `continual-learning` — Continual Learning
 - `pseudo-labelling` — Pseudo Labelling
 - `embedding-models` — Embedding models
-- `explainable-ai` — Explainable AI
+- `coding-agents` — Coding Agents
 
 ### Language
 
@@ -61,8 +61,8 @@ The goal is to split up those tasks in the future.
 - `graph-machine-learning` — Graph Machine Learning
 - `recommendation-systems` — Recommendation Systems
 - `causal-inference` — Causal Inference
-- `time-series-forecasting` — Time-series forecasting
 - `tabular-learning` — Tabular Learning
+- `time-series-forecasting` — Time-series forecasting
 - `materials-and-chemistry` — Materials & Chemistry
 - `brain-computer-interface` — Brain-Computer Interface
 - `finance` — Finance
@@ -175,6 +175,7 @@ This compact index contains every current task and subtask. Treat names and slug
 - `depth-estimation` — Depth estimation
 - `dialect-identification` — Dialect Identification
 - `dialogue-state-tracking` — Dialogue State Tracking
+- `dichotomous-image-segmentation` — Dichotomous Image Segmentation
 - `disease-risk-prediction` — Disease Risk Prediction
 - `document-image-rectification` — Document Image Rectification
 - `document-layout-analysis` — Document Layout Analysis
@@ -230,6 +231,7 @@ This compact index contains every current task and subtask. Treat names and slug
 - `image-anomaly-detection` — Image Anomaly Detection
 - `image-captioning` — Image Captioning
 - `image-classification` — Image Classification
+- `image-clustering` — Image Clustering
 - `image-colorization` — Image Colorization
 - `image-compression` — Image Compression
 - `image-dehazing` — Image Dehazing
@@ -314,6 +316,7 @@ This compact index contains every current task and subtask. Treat names and slug
 - `part-of-speech-tagging` — Part-of-Speech Tagging
 - `path-planning` — Path Planning
 - `person-re-identification` — Person Re-Identification
+- `personalized-segmentation` — Personalized Segmentation
 - `pii-detection` — PII Detection
 - `pitch-estimation` — Pitch Estimation
 - `plant-disease-detection` — Plant Disease Detection
@@ -396,6 +399,7 @@ This compact index contains every current task and subtask. Treat names and slug
 - `video-frame-interpolation` — Video frame interpolation
 - `video-generation` — Video generation
 - `video-inpainting` — Video Inpainting
+- `video-instance-segmentation` — Video Instance Segmentation
 - `video-matting` — Video Matting
 - `video-object-detection` — Video Object Detection
 - `video-quality-assessment` — Video Quality Assessment
