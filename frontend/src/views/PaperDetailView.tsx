@@ -96,8 +96,13 @@ const PaperDetailView: React.FC = () => {
     openEditor(section);
   };
 
-  const { canCopyBadge, citationCopied, handleCopyCitation, handleCopyLeaderboardBadge } =
-    usePaperCopyActions(paper, presentation);
+  const {
+    badgePaperId,
+    badgeRanks,
+    citationCopied,
+    handleCopyCitation,
+    handleCopyLeaderboardBadge,
+  } = usePaperCopyActions(paper, presentation);
 
   // ── render ───────────────────────────────────────────────────────────────
   if (isLoading) {
@@ -205,7 +210,8 @@ const PaperDetailView: React.FC = () => {
             readerChatRoute={readerChatRoute}
           />
           <PaperResultsSection
-            canCopyBadge={canCopyBadge}
+            badgePaperId={badgePaperId}
+            badgeRanks={badgeRanks}
             canEdit
             evaluationsByTask={evaluationsByTask}
             evaluationsLoading={evaluationsLoading}

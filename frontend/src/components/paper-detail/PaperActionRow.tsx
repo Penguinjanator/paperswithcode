@@ -165,17 +165,6 @@ export function PaperActionRow({
       )}
       <SavePaperButton paperId={paper.id} />
       {isAdmin && <TweetItButton paperId={Number(paper.id)} />}
-      {isAdmin && (
-        <button
-          type="button"
-          className="action-btn"
-          onClick={() => onEdit("document_type")}
-          title="Set the type shown in this paper's search title"
-        >
-          <Icon name="pencil" size={12} />
-          {paper.document_type ?? "Document type"}
-        </button>
-      )}
     </div>
   );
 }
