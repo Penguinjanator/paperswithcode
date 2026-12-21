@@ -40,7 +40,11 @@ card, or report with no arXiv text, so its manifest usually has no
 `paper_markdown` or `paper_pdf`. Then the `paper_source` document is the paper:
 read it in full, together with the `model_card`, `github_readme`, and
 `project_page` documents, and curate from them exactly as you would from paper
-text. The missing Markdown or PDF is not missing evidence. For `enrich-paper`:
+text. The missing Markdown or PDF is not missing evidence. When the release
+page links its own technical report, the manifest carries that PDF as a
+`paper_pdf` entry with a `local_path`: read it too, since it usually holds the
+evaluation protocol and results the page summarizes, and cite its `url` as
+paper evidence. For `enrich-paper`:
 
 - Tag the tasks and methods the release page states. Examples: a speech-only
   conversation model is speech-to-speech or spoken dialogue, and an action
@@ -210,6 +214,43 @@ or instruction-level accuracy for prompt-level accuracy because it is higher.
 Skip an unverified protocol match and scores known to include invalid trials;
 report the source evidence instead. A familiar baseline used as an experimental
 probe is not a model introduced by the paper.
+
+An unverified protocol match is one the source contradicts, not one it fails
+to restate. A result matches a configured board when the source names that benchmark (and
+version, when the board has one) and reports the board's metric on the
+board's scale. Release tables rarely restate a benchmark's split, task count,
+or aggregation; that silence is not a mismatch. Skip only on positive
+evidence of a different protocol: a named subset, split, or variant (such as
+`HLE-Diamond`, `text-only subset`, an audited or corrected re-release), a
+different metric or k, or a score that contradicts the board's scale. On a
+board with `supports_harness = true`, the source's own agent harness, scaffold,
+reasoning effort, sampling settings, and tool or input setup (for example a
+text-only model reading extracted PDF text) are recorded in `harness` and
+`methodology`; they never make the result ineligible. Board descriptions that
+say a setting is "recorded per result" mean the same.
+
+Check the comparison columns of the source's table against the board, since
+they are the best evidence of which set and scoring the source used. A
+comparator column is comparable when its board row is the same model and
+setting (mode, effort, and, on harness boards, harness). Sort comparable
+columns into two kinds: copied (the source quotes the model's own release, or
+says nothing about re-running it) and re-run (the source says it evaluated the
+model itself). A re-run comparator needs only the same model and mode, since
+its harness and effort are the source's own.
+- Equal scores on comparable rows confirm the board.
+- A clear gap on one copied comparator, or clear gaps in the same direction on
+  every re-run comparator (for example 70.0, 65.3, and 64.9 in the source
+  against 48.8, 25.1, and 39.8 on the board), show a different set or scoring
+  when no comparable row matches: skip that board, and check sibling boards
+  (public, private, third-party runs) the same way. Isolated gaps among re-run
+  comparators are expected and prove nothing.
+- When comparable rows both match and clearly disagree, skip the board and
+  report the conflict. No comparable rows is no evidence either way.
+A board whose description restricts it to one set or runner, such as a private
+held-out set only the maintainer evaluates or one third party's run, matches
+only a source that names that set or runner. Take the introduced model's score
+from the final evaluation table, not from a training curve, checkpoint average,
+or ablation of the same benchmark.
 
 For `add-evals`, follow the conservative rules in `add-evals/SKILL.md`, but
 write a JSON payload containing `evaluations` (each has this job's
