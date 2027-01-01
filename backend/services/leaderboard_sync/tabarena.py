@@ -101,6 +101,9 @@ _MODELS: dict[str, ModelIdentity] = {
     "Lattice": ModelIdentity(
         "Lattice", source_url="https://github.com/hachure-ai/Lattice", is_open=True
     ),
+    "TabPOINT": ModelIdentity(
+        "TabPOINT", source_url="https://github.com/rgklab/tabpoint", is_open=True
+    ),
     "TabFM": ModelIdentity("TabFM", arxiv_id="2609.37959", is_open=True),
     "TabPFN-3.5-Fast": ModelIdentity(
         "TabPFN-3.5-Fast", arxiv_id="2609.17895", is_open=True
@@ -404,6 +407,9 @@ BOARD = LiveLeaderboard(
     metric=METRIC_NAME,
     identities=MODEL_IDENTITIES,
     min_selected=MIN_SELECTED_ENTRIES,
+    excluded={
+        "Causilo 1.5 (default)": "duplicates the Elo its own report (arXiv 2612.08668) gives",
+    },
     protocol=(
         "Canonical default Space view: models only, all 51 datasets, all tasks "
         "and splits, imputation enabled."

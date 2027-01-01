@@ -448,6 +448,14 @@ The Open ASR Space renamed "Average WER" to "Average ER" on 2026-11-13 because a
 
 Code: `backend/services/leaderboard_sync/open_asr_language.py`
 
+## Open ASR language sync leaves the breakdown view to the Space's default
+
+The multilingual tab's breakdown dropdown opens on the per-language averages. The Space renamed that choice from "Language averages" to "All languages" around 2026-12-30, and sending the old name failed every language board. The sync no longer sends the choice: the default is the view it needs, and the parser still rejects a table without the selected language's column.
+
+The same redesign hides models that support only one language unless "Show single language models" is ticked. A language board needs them, for example the Hindi-only Shrutam-2, and leaving them out would delete their rows, so the sync requests that group.
+
+Code: `backend/services/leaderboard_sync/open_asr_language.py::fetch_open_asr_language_leaderboards`
+
 ## Open ASR legacy importer rows are replaced by live sync rows
 
 Rows created by the retired one-shot Open ASR importer are deleted once a valid live table has been processed, because the live rows that replace them are authoritative. Deletion happens only after validation so a bad fetch cannot wipe the board.
@@ -839,6 +847,12 @@ Code: `backend/services/leaderboard_sync/artificial_analysis.py::MODEL_SLUG_RENA
 Vals periodically relabels the cost and duration columns of the Finance Agent v2 table (on 2026-10-26 they became "Tokens / Test" and "Duration / Test"). The parser validates and reads only the leading Rank / Model / Accuracy columns so such relabels do not break the sync, while still failing on changes to the columns it uses.
 
 Code: `backend/services/leaderboard_sync/vals_finance_agent.py::TABLE_HEADER`
+
+## Tabular benchmarks keep each model's best encoder setup
+
+MulTaBench and STRABLE rank pipelines: one tabular model appears once per text or image encoder it was paired with. The sync publishes one row per model, its best pipeline, and records the encoder in the methodology, because catalog leaderboards compare models. MulTaBench Text and Image are separate benchmarks since both rank by Elo and Elo pools are not comparable. Pipelines that miss datasets or folds are skipped; their scores cover an easier or different subset. TALENT's generic baselines (dummy, kNN, SVM, MLP) and STRABLE's Ridge have no introducing paper and are excluded so their short names never auto-match an unrelated title. STRABLE's TabPFN-4-Plus is TabPFN-4 with the hosted API's own text processing (Prior Labs' TabPFN-4 technical report), so it is a separate row on the TabPFN-4 paper rather than another encoder setup of TabPFN-4.
+
+Code: `backend/services/leaderboard_sync/tabular_benchmarks.py`
 
 ## Vals model labels map to papers only through an explicit identity table
 
